@@ -1,3 +1,30 @@
+# Learning the Trust Algorithm: CSC786 research code
+
+Hand-weighted versus learned trust scoring for SD-WAN control-plane appliances
+under cross-site distribution shift (Caden Gortmaker, CSC786, Dakota State University).
+
+## Folder layout
+
+```text
+telemetry_gen/                    Synthetic telemetry generator (site profiles, kill-chain state machine)
+generate.py                       CLI: write seeded site CSVs (optional; experiments regenerate data in memory)
+validate.py                       CLI: generator validation report + figures -> reports/
+experiments/                      A4 pipeline (baseline, models, main matrix, ablation, sensitivity,
+                                  audit, stage recall, aggregate) and the A5 runs (a5_extra.py, a5_threshold.py)
+analysis/                         A5 statistics scripts, stored A5 run outputs, summary CSVs
+results/                          Stored 20-seed outputs: main20, sensitivity20, ablation_rebaseline,
+                                  audit, and paper20 (every A4 table and figure)
+reports/                          Generator validation report and figures
+paper/                            A5 paper: LaTeX source, bibliography, figures, final PDF
+CSC786_A4_Experiments.ipynb       Colab notebook: A4 experiment run
+CSC786_GeneratorValidation.ipynb  Colab notebook: generator development and validation
+requirements.txt                  Pinned library versions (required for exact reproduction)
+```
+
+All commands below are run from this folder (`ztscore-telemetry-A4/ztscore-telemetry/`).
+
+---
+
 # SD-WAN Appliance Telemetry Generator (v0.1.0)
 
 Seeded, reproducible generator of synthetic hourly telemetry for SD-WAN edge
@@ -139,26 +166,24 @@ Seed 0 checks (`reports/validation_report.md`):
 
 ```bash
 pip install -r requirements.txt
-python -m experiments.run_experiments --seeds 0 1 2 3 4 --out results/main
-python -m experiments.run_experiments --seeds 0 1 2 3 4 --out results/ablation_rebaseline --rebaseline
-python -m experiments.sensitivity     --seeds 0 1 2 3 4 --out results/sensitivity
-python -m experiments.stage_recall    --seeds 0 1 2 3 4 --out results/paper
-python -m experiments.aggregate       --results results --out results/paper
-
-# supplementary 20-seed run (statistical power)
-python -m experiments.run_experiments --seeds $(seq 0 19) --out results/main20
+python -m experiments.run_experiments --seeds $(seq 0 19) --out results/main20                      # main matrix (~25 min)
+python -m experiments.run_experiments --seeds 0 1 2 3 4   --out results/ablation_rebaseline --rebaseline
 python -m experiments.sensitivity     --seeds $(seq 0 19) --out results/sensitivity20
+python -m experiments.stage_recall    --seeds 0 1 2 3 4   --out results/paper20
+python -m experiments.audit           --seeds 0 1 2 3 4   --out results/audit
 python -m experiments.aggregate       --results results --out results/paper20 --main main20 --sens sensitivity20
 ```
 
-`results/paper/` then holds every table (CSV + `results_summary.md`) and figure used in the report.
+`results/paper20/` then holds every table (CSV + `results_summary.md`) and figure used in the report.
+An initial 5-seed run (`results/main`, `sensitivity`, `paper`) was superseded by the 20-seed run
+and removed from the repository; it remains in the git history.
 Run jobs one at a time: concurrent gradient-boosting jobs oversubscribe CPU threads and slow down 20-30x. Runtime on an idle 2-core CPU: about 70 s per seed for the main matrix, 12 s per seed per sensitivity level. Data is regenerated in memory from the seed, so no CSVs need to be shipped.
 
 | File                             | Role                                                                                               |
 |----------------------------------|----------------------------------------------------------------------------------------------------|
 | `experiments/baseline.py`        | Hand-weighted additive score (CSC773 Eqs. 1–3): a-priori weights, entity floors, dynamic threshold |
 | `experiments/common.py`          | Device-grouped splits, feature matrix, model grids, tuning, metrics, timing                        |
-| `experiments/run_experiments.py` | Main matrix: A→A, A→B, B→B, B→A × 5 seeds; SHAP; timing                                            |
+| `experiments/run_experiments.py` | Main matrix: A→A, A→B, B→B, B→A × N seeds (20 in the paper); SHAP; timing                          |
 | `experiments/sensitivity.py`     | Generator sensitivity: shift magnitude k ∈ {0, 0.5, 1, 1.5}; quieter compromise                    |
 | `experiments/stage_recall.py`    | Recall by kill-chain stage (Table 7)                                                               |
 | `experiments/audit.py`           | Bias audit: source-anchored baseline, retraining without transport class                           |
