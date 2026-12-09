@@ -131,7 +131,7 @@ Seed 0 checks (`reports/validation_report.md`):
 * Telemetry is assumed honest. Adversarial falsification is out of scope.
 * Compromised devices stay labeled compromised through dwell, which bounds
   achievable per-row recall. This is deliberate (the attacker is still present)
-  but should be reported alongside results.
+  and is reported alongside results.
 
 ---
 
@@ -152,18 +152,17 @@ python -m experiments.aggregate       --results results --out results/paper20 --
 ```
 
 `results/paper/` then holds every table (CSV + `results_summary.md`) and figure used in the report.
-Run jobs one at a time: concurrent gradient-boosting jobs oversubscribe CPU threads and slow down 20-30x. Runtime on an idle 2-core CPU: about 70 s per seed for the main matrix, 12 s per seed per sensitivity level. Data is regenerated
-in memory from the seed, so no CSVs need to be shipped.
+Run jobs one at a time: concurrent gradient-boosting jobs oversubscribe CPU threads and slow down 20-30x. Runtime on an idle 2-core CPU: about 70 s per seed for the main matrix, 12 s per seed per sensitivity level. Data is regenerated in memory from the seed, so no CSVs need to be shipped.
 
-| File | Role |
-|------|------|
-| `experiments/baseline.py` | Hand-weighted additive score (CSC773 Eqs. 1–3): a-priori weights, entity floors, dynamic threshold |
-| `experiments/common.py` | Device-grouped splits, feature matrix, model grids, tuning, metrics, timing |
-| `experiments/run_experiments.py` | Main matrix: A→A, A→B, B→B, B→A × 5 seeds; SHAP; timing |
-| `experiments/sensitivity.py` | Generator sensitivity: shift magnitude k ∈ {0, 0.5, 1, 1.5}; quieter compromise |
-| `experiments/stage_recall.py` | Recall by kill-chain stage (Table 7) |
-| `experiments/audit.py` | Bias audit: source-anchored baseline, retraining without transport class |
-| `experiments/aggregate.py` | Tables 1–6 and figures |
+| File                             | Role                                                                                               |
+|----------------------------------|----------------------------------------------------------------------------------------------------|
+| `experiments/baseline.py`        | Hand-weighted additive score (CSC773 Eqs. 1–3): a-priori weights, entity floors, dynamic threshold |
+| `experiments/common.py`          | Device-grouped splits, feature matrix, model grids, tuning, metrics, timing                        |
+| `experiments/run_experiments.py` | Main matrix: A→A, A→B, B→B, B→A × 5 seeds; SHAP; timing                                            |
+| `experiments/sensitivity.py`     | Generator sensitivity: shift magnitude k ∈ {0, 0.5, 1, 1.5}; quieter compromise                    |
+| `experiments/stage_recall.py`    | Recall by kill-chain stage (Table 7)                                                               |
+| `experiments/audit.py`           | Bias audit: source-anchored baseline, retraining without transport class                           |
+| `experiments/aggregate.py`       | Tables 1–6 and figures                                                                             |
 
 ## Protocol
 
@@ -194,3 +193,60 @@ in memory from the seed, so no CSVs need to be shipped.
   comparison only; it is not evidence about detection performance.
 * **Ablation.** `--rebaseline` rescales latency, jitter, loss and sync age so each
   site's (label-free) median matches Site A's, for both the baseline and the models.
+
+---
+# A5 additions: final paper analyses
+
+A5 keeps the A4 pipeline unchanged and adds three analyses according to feedback. 
+Changes to how results are reported:
+
+* **Operating rule.** The primary threshold is now the rule fixed in A3 before any
+  testing: the lowest threshold whose false-reject rate on source validation is
+  at most 1%. A4's max-F1 threshold is kept as a secondary rule.
+* **Generalization gap.** The transfer gap, M(T→T) − M(S→T), is the headline
+  measure because it holds the test set fixed; the source gap is still reported.
+
+## Reproducing the A5 results
+
+Exact reproduction requires the pinned library versions in `requirements.txt`.
+On a newer runtime, the same seeds moved tree-model PR-AUC by up to 0.07. Both
+A5 experiment scripts refuse to start if the versions differ.
+
+```bash
+pip install -r requirements.txt     # in Colab, restart the runtime afterwards
+
+# matched-input learners + device-level metrics, 20 seeds (~30 min on 2 cores)
+# refits the A4 models and checks them against results/main20 ("OK, reproduces A4")
+python -m experiments.a5_extra     --seeds $(seq 0 19) --out results/a5_extra
+
+# planned FRR <= 1% operating rule + threshold transfer, 20 seeds (~15 min)
+python -m experiments.a5_threshold --seeds $(seq 0 19) --out results/a5_threshold
+
+# statistics (run from analysis/; each script writes CSVs to the current folder)
+cd analysis
+python -I split_counts.py .. split_counts.csv                         # compromised devices per split
+python -I a5_stats.py ..                                              # Holm-adjusted main tests
+python -I a5_extra_stats.py ../results/a5_extra/metrics.csv .         # matched inputs, device level (max-F1)
+python -I a5_threshold_stats.py ../results/a5_threshold/metrics.csv ../results/a5_extra/metrics.csv
+```
+
+The stored 20-seed outputs of both runs are already in `analysis/a5_extra_results/`
+and `analysis/a5_threshold_results/`, so the statistics scripts can be pointed at
+those instead of rerunning the experiments.
+
+## A5 files
+
+| File                                                            | Role                                                                                            | Paper                                  |
+|-----------------------------------------------------------------|-------------------------------------------------------------------------------------------------|----------------------------------------|
+| `experiments/a5_extra.py`                                       | Matched-input learners (trained on baseline's calibrated attributes) and device-level metrics   | Table 9; max-F1 device results in text |
+| `experiments/a5_threshold.py`                                   | Planned FRR ≤ 1% operating rule; test-set FRR against the target (threshold transfer)           | Tables 8, 10                           |  
+| `analysis/split_counts.py`                                      | Compromised devices in each train/val/test split per seed                                       | Table 4                                |
+| `analysis/a5_stats.py`                                          | Holm-adjusted Wilcoxon tests on the stored `results/main20` run                                 | Holm p-values in text                  |
+| `analysis/a5_extra_stats.py`                                    | Summaries and paired tests for the `a5_extra` run                                               | Table 9; max-F1 device results in text |
+| `analysis/a5_threshold_stats.py`                                | Summaries, threshold transfer and paired tests for the planned rule                             | Tables 8, 10                           |
+| `analysis/a5_extra_results/`, `analysis/a5_threshold_results/`  | Stored raw outputs (20 seeds)                                                                   | —                                      |
+| `analysis/*.csv`                                                | Summary tables written by the statistics scripts                                                | —                                      |
+| `paper/`                                                        | LaTeX source (IEEEtran), bibliography and figures for the A5 paper                              | —                                      |
+
+The matched-input and device-level analyses were run after the main comparisons
+were frozen and are reported in the paper as post hoc, secondary results.
